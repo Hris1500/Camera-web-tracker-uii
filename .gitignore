@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Modelos (se descargan solos al ejecutar seguidor.py)
+*.pt
+*.onnx
+*.torchscript
+*_openvino_model/
+runs/
+
+# Arduino
+build/
+
+# Editor / sistema
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

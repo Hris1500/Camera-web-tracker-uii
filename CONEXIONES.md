@@ -1,118 +1,145 @@
-# Guía de conexiones — Camera tracker pan-tilt
+# Guía de montaje, conexiones y calibración
+### Eje X (pan): motor paso a paso 28BYJ-48 + placa ULN2003 · Eje Y (tilt): servo SG90 de 180°
+
+Orden recomendado: **1) conexiones en la mesa → 2) cargar el programa → 3) montaje mecánico → 4) calibración → 5) uso diario.** Así el servo ya está centrado cuando le pongas el brazo y nada queda torcido.
+
+---
 
 ## Material
 
 | Cant. | Componente | Notas |
 |---|---|---|
 | 1 | Arduino UNO (o Nano) + cable USB | |
-| 1 | Protoboard | |
-| 2 | Servo SG90 | uno para el eje X (pan) y otro para el Y (tilt) |
-| 1 | Fuente externa de 5 V, ≥ 2 A | cargador USB de 5 V/2 A con cable pelado, o 4 pilas AA NiMH (4,8 V). **No uses 9 V ni 12 V: quema los SG90.** |
-| 1 | Condensador electrolítico de 470–1000 µF, ≥ 10 V | absorbe los picos de corriente de los servos |
+| 1 | Motor paso a paso **28BYJ-48 (5 V)** + placa **ULN2003** | suelen venir juntos |
+| 1 | Servo **SG90** (el normal de 180°, no el de 360°) | |
+| — | Alimentación: el pin **5V del Arduino** (por USB) | **no uses las pilas de 9 V**: directas queman el servo y el motor, y no dan corriente suficiente |
+| 2 | Condensador electrolítico de **100 µF** (≥ 6,3 V) | los que ya tienes |
+| 1 | Protoboard + cables dupont | |
 | 3 | LED (verde, rojo, amarillo) + 3 resistencias de 220 Ω | opcional: indican el modo |
 | 1 | Sensor PIR HC-SR501 | opcional: solo para el filtro IR (tecla `i`) |
-| — | Cables dupont macho-macho | |
+| — | Mecánica: base, plataforma giratoria, acoplador para eje de 5 mm con planos (el del 28BYJ-48), soporte en "L" para el servo, tornillos M3, bridas | ideal: un **rodamiento giratorio** ("lazy susan") bajo la plataforma |
 
-Colores del cable del SG90: **marrón = GND**, **rojo = +5 V**, **naranja = señal**.
+Colores del SG90: **marrón = GND**, **rojo = +5 V**, **naranja = señal**.
 
-> Haz todas las conexiones **con el USB y la fuente desconectados**.
+---
 
-## Paso a paso
+## 1. Conexiones (sobre la mesa, sin montar todavía)
 
-Llamamos **raíl +** a la línea roja de la protoboard y **raíl −** a la azul.
-Muchas protoboards tienen los raíles cortados a la mitad: si es tu caso, une las dos mitades con un cable.
+> ⚠️ Haz todas las conexiones con el **USB desconectado**.
 
-### Alimentación de los servos
+Llamamos **raíl +** a la línea roja de la protoboard y **raíl −** a la azul. Si tu protoboard tiene los raíles cortados a la mitad, une las dos mitades con un cable.
 
-1. **Fuente 5 V (+)** → **raíl +** de la protoboard.
-2. **Fuente 5 V (−)** → **raíl −** de la protoboard.
-3. **Arduino GND** → **raíl −**. *Imprescindible*: sin tierra común la señal no llega bien y los servos tiemblan o no se mueven.
-4. **Condensador**: pata larga (+) → **raíl +**; pata de la franja (−) → **raíl −**. Colócalo cerca de donde enchufas los servos. Respeta la polaridad.
+### Alimentación
+1. **5V del Arduino** → **raíl +**
+2. **GND del Arduino** → **raíl −**
+3. **Condensador 1 (100 µF):** pata larga → **raíl +**, pata de la franja → **raíl −**. Ponlo junto a donde irá el servo.
+4. **Condensador 2 (100 µF):** igual, junto a donde llegan los cables de la ULN2003.
+5. Comprueba con la vista que ningún cable une el **raíl +** con el **raíl −**.
 
-> ⚠️ No conectes el + de la fuente externa al pin **5V** del Arduino. El Arduino se alimenta por USB; las dos fuentes solo comparten GND.
+> El USB da unos 500 mA: alcanza justo para los dos motores. Usa un puerto USB del propio PC (mejor USB 3, azul), sin hub. Si el Arduino se reinicia, el puerto COM se desconecta o el servo tiembla, falta corriente: la solución es una fuente de 5 V / 2 A.
 
-### Servo eje X (pan, gira a izquierda/derecha)
+### Motor paso a paso (eje X, pan)
+6. Enchufa el **conector blanco del 28BYJ-48** en el conector blanco de la **ULN2003**. Solo entra en una posición.
+7. ULN2003 **"+"** (junto al jumper, también marcado 5-12V) → **raíl +**
+8. ULN2003 **"−"** → **raíl −**
+9. Deja puesto el **jumper ON/OFF** de la ULN2003 (alimenta el motor).
+10. ULN2003 **IN1** → **D8**
+11. ULN2003 **IN2** → **D9**
+12. ULN2003 **IN3** → **D10**
+13. ULN2003 **IN4** → **D11**
 
-5. Marrón → **raíl −**
-6. Rojo → **raíl +**
-7. Naranja → **Arduino D9**
-
-### Servo eje Y (tilt, sube/baja)
-
-8. Marrón → **raíl −**
-9. Rojo → **raíl +**
-10. Naranja → **Arduino D10**
+### Servo (eje Y, tilt)
+14. Cable **marrón** → **raíl −**
+15. Cable **rojo** → **raíl +**
+16. Cable **naranja** → **D5**
 
 ### LEDs de estado (opcional)
+Pin → resistencia de 220 Ω → pata **larga** del LED; pata **corta** → **raíl −**.
 
-Para cada LED: pin del Arduino → resistencia de 220 Ω → pata **larga** del LED; pata **corta** del LED → **raíl −**.
-
-11. **D4** → 220 Ω → LED **verde** (modo libre)
-12. **D5** → 220 Ω → LED **rojo** (objetivo fijado)
-13. **D6** → 220 Ω → LED **amarillo** (objetivo perdido, parpadea)
+17. **A1** → 220 Ω → LED **verde** (modo libre)
+18. **A2** → 220 Ω → LED **rojo** (objetivo fijado)
+19. **A3** → 220 Ω → LED **amarillo** (objetivo perdido, parpadea)
 
 ### Sensor PIR (opcional)
+20. VCC → **raíl +**; GND → **raíl −**; OUT → **D2**
 
-14. PIR **VCC** → **Arduino 5V**
-15. PIR **GND** → **raíl −**
-16. PIR **OUT** → **Arduino D2**
-
-### Encendido
-
-17. Conecta el **USB** del Arduino al PC.
-18. Conecta la **fuente de 5 V** de los servos.
-
-## Resumen de pines
+### Resumen de pines
 
 | Arduino | Va a |
 |---|---|
-| D9 | Señal (naranja) servo **pan / eje X** |
-| D10 | Señal (naranja) servo **tilt / eje Y** |
-| D4 / D5 / D6 | LED verde / rojo / amarillo (con 220 Ω) |
+| D8 / D9 / D10 / D11 | ULN2003 IN1 / IN2 / IN3 / IN4 (paso a paso, pan) |
+| D5 | Servo, cable naranja (tilt) |
+| A1 / A2 / A3 | LED verde / rojo / amarillo (con 220 Ω) |
 | D2 | OUT del PIR |
-| 5V | VCC del PIR (solo el PIR) |
-| GND | Raíl − (común con la fuente de los servos) |
+| 5V | raíl + |
+| GND | raíl − |
 
 ```
- Fuente 5V (+) ──┬───────────── raíl + ── rojo servo X ── rojo servo Y
-                 │ [C 1000µF]
- Fuente 5V (−) ──┴──┬────────── raíl − ── marrón servo X ── marrón servo Y ── cátodos LED ── GND PIR
- Arduino GND ───────┘
- Arduino D9  ──────────────── naranja servo X (pan)
- Arduino D10 ──────────────── naranja servo Y (tilt)
- Arduino D4/D5/D6 ── 220Ω ── LED verde/rojo/amarillo
- Arduino D2  ──────────────── OUT PIR      Arduino 5V ── VCC PIR
+ Arduino 5V  ──┬──────────── raíl + ── ULN2003 "+" ── servo rojo ── VCC PIR
+         [C1 100µF] [C2 100µF]
+ Arduino GND ──┴──────────── raíl − ── ULN2003 "−" ── servo marrón ── LEDs ── GND PIR
+ Arduino D8 ── IN1   D9 ── IN2   D10 ── IN3   D11 ── IN4      (ULN2003 ── 28BYJ-48)
+ Arduino D5 ── servo naranja
+ Arduino A1/A2/A3 ── 220Ω ── LED verde/rojo/amarillo
+ Arduino D2 ── OUT PIR
 ```
 
-### Sin fuente externa (solo para pruebas)
+---
 
-Puedes conectar el **raíl +** al pin **5V** del Arduino en lugar de a la fuente (y el raíl − a GND).
-Funciona con el condensador puesto, pero el USB da ~500 mA y dos SG90 pueden pedir más de 1 A al arrancar:
-si el Arduino se reinicia solo, la cámara se desconecta o los servos tiemblan, usa la fuente externa.
+## 2. Cargar el programa
 
-## Montaje mecánico
+1. Conecta el **USB** del Arduino al PC. Si la subida falla, quita el cable raíl + → 5V, sube, desconecta el USB y vuelve a ponerlo.
+2. Abre **`motores/motores.ino`** en el Arduino IDE → Placa **Arduino UNO** → Puerto **COMx** → **Subir**.
+3. Cierra el Monitor Serie si lo abriste: si está abierto, Python no puede usar el puerto.
+4. Al arrancar, el servo se coloca en su centro (90° la primera vez). El paso a paso no se mueve.
+5. Los LEDs A–D de la ULN2003 se encienden solo mientras el motor gira. Parado más de 1 s, se apagan para que el motor no se caliente.
 
-1. Carga el sketch (abajo) **antes** de poner los brazos a los servos: al encender, ambos se colocan a 90°.
-2. Con los servos en 90°, pon el brazo del servo pan mirando al frente y el del tilt horizontal.
-3. Si el soporte choca en algún extremo, ajusta `PAN_MIN/PAN_MAX` y `TILT_MIN/TILT_MAX` en `servos/servos.ino`.
+---
 
-## Cargar el programa y ejecutar
+## 3. Montaje mecánico
 
-1. Abre `servos/servos.ino` en el Arduino IDE → Placa **Arduino UNO** → Puerto **COMx** → **Subir**.
-   Cierra el Monitor Serie después (si está abierto, Python no puede usar el puerto).
-2. En PowerShell, dentro de la carpeta del proyecto:
+1. **Base y motor de pan:** atornilla el 28BYJ-48 a la base con el **eje hacia arriba**. Tiene dos orejas con agujeros para M3, a 35 mm entre centros.
+2. **Plataforma giratoria:** une la plataforma al eje con un **acoplador de 5 mm con planos**, o con una pieza con agujero en "D" que encaje sin holgura. Si puedes, apoya la plataforma en un **rodamiento giratorio**: así el peso no carga el eje del motor y gira más suave.
+3. **Servo sobre la plataforma:** atornilla el SG90 de lado, con su eje **horizontal**, lo más centrado posible sobre el eje del pan.
+4. **Centra el servo ANTES de ponerle el brazo:** con el Arduino encendido y el programa cargado, el servo ya está en su centro. Coloca el brazo de forma que el soporte de la cámara quede **horizontal**, y atorníllalo. Si no queda exacto por un diente del engranaje, no pasa nada: se corrige con la tecla `t` al calibrar.
+5. **Cámara:** sujétala al brazo del servo con un soporte en "L", con el eje del servo **lo más cerca posible del centro de gravedad de la cámara**. Equilibrada, el servo no se esfuerza ni tiembla.
+6. **Cables:** pasa el cable USB de la cámara y los del servo **por el centro del eje de giro**. Deja un lazo con holgura para todo el recorrido del pan y sujétalo con una brida al soporte fijo. No deben tirar ni enrollarse.
+7. **No gires el paso a paso con la mano con fuerza:** su reductora 1:64 es frágil. Para moverlo usa `calibrar.py`.
+
+---
+
+## 4. Calibración (una sola vez)
 
 ```powershell
-.\venv\Scripts\Activate.ps1
+python calibrar.py
 ```
+
+Haz los pasos **en este orden**:
+
+1. **Sentido de giro.** Pulsa **`d`** varias veces: la cámara debe girar a la **derecha**. Pulsa **`s`**: la cámara debe **bajar**. Si alguno va al revés, anota que hay que arrancar `seguidor.py` con `--inv-pan` o `--inv-tilt`.
+2. **Centro del pan.** Con `a` y `d` (pulsa `+` para pasos de 10° y `-` para volver a 1°), gira hasta que la cámara mire **justo al frente**. Pulsa **`z`**: esa posición pasa a ser el 0 del pan.
+3. **Centro del tilt.** Con `w` y `s`, deja la cámara **horizontal**. Pulsa **`t`**: el centro del servo se guarda en el Arduino y no se pierde al apagarlo.
+4. **Límites del pan.** Gira con `a` hasta el punto más a la izquierda que admitas: el cable con holgura y el soporte sin chocar. Pulsa **`1`**. Luego gira con `d` hasta el máximo a la derecha y pulsa **`2`**.
+5. **Límites del tilt.** Sube con `w` hasta el máximo sin chocar y pulsa **`3`**. Baja con `s` hasta el mínimo y pulsa **`4`**. Si el servo **zumba** en un extremo, es que está forzando: retrocede 3–5° antes de marcarlo.
+6. Pulsa **`g`**: los límites se guardan en el Arduino.
+7. Pulsa **`c`**: la cámara vuelve al centro. Comprueba que mira al frente y horizontal.
+8. Sal con **`q`**: la cámara vuelve al centro antes de cerrar.
+
+---
+
+## 5. Uso diario (para no dejarlo mal posicionado)
 
 ```powershell
 python seguidor.py
 ```
 
-   El puerto del Arduino se detecta solo; si no, añade `--port COM3`. La primera vez descarga `yolo26n.pt` y el detector de caras.
+Añade `--inv-pan` / `--inv-tilt` si los necesitaste en la calibración.
 
-3. Calibración rápida:
-   - Si la cámara se mueve al lado contrario del objetivo: `--inv-pan` y/o `--inv-tilt`.
-   - Si se queda corta o se pasa al corregir: ajusta `--hfov` al campo de visión de tu cámara (60–78° es lo típico en webcams).
-   - El rectángulo gris de la imagen es la zona tranquila: los servos solo actúan cuando el objetivo sale de ahí (`--borde`, por defecto 0.55) y paran cuando vuelve al centro (`--vuelta`).
+- **El paso a paso no sabe dónde está al encenderse.** Su 0 es la posición en que está al conectar el programa, porque el Arduino se reinicia al abrir el puerto. Por eso:
+  - **Sal siempre con `q` o `ESC`**: la cámara vuelve al centro antes de cerrar, y la próxima vez arrancará bien.
+  - Si se cortó la corriente o cerraste la consola de golpe con la cámara girada, abre `calibrar.py`, llévala al frente con `a`/`d` y pulsa **`z`**. Ya está.
+- **El servo no necesita nada:** su centro está guardado en el Arduino.
+- **Volver al centro en cualquier momento:** tecla `c` en el seguidor.
+- **Si sale "LIMITE PAN" o "LIMITE TILT"** en pantalla, el objetivo está fuera del rango que marcaste. El motor no se fuerza: se queda en el límite.
+- **Si el pan se queda corto o se pasa al corregir:** ajusta `--hfov` al campo de visión de tu cámara (60–78° es lo típico en webcams).
+- **Si el paso a paso hace ruido pero no gira** (pierde pasos): la plataforma pesa o roza demasiado. Equilíbrala, añade el rodamiento o baja `PAN_VEL` en `motores/motores.ino`.

@@ -3,17 +3,17 @@ from seguidor import PERSONA, Eje, asigna_caras, zona_mira
 
 
 def test_eje_solo_actua_al_salir_y_vuelve_al_centro():
-    e = Eje(10, 170, 60, signo=-1)
-    e.actualiza(0.3, False, 90, borde=0.55, vuelta=0.12)
-    assert e.cmd == 90 and not e.activo                 # dentro de la zona: quieto
-    e.actualiza(0.8, False, 90, borde=0.55, vuelta=0.12)
-    assert e.activo and 60 < e.cmd < 90                 # a la derecha -> pan baja (signo -1)
-    e.actualiza(0.3, False, 80, borde=0.55, vuelta=0.12)
+    e = Eje(-90, 90, 60, signo=1)
+    e.actualiza(0.3, False, 0, borde=0.55, vuelta=0.12)
+    assert e.cmd == 0 and not e.activo                  # dentro de la zona: quieto
+    e.actualiza(0.8, False, 0, borde=0.55, vuelta=0.12)
+    assert e.activo and 0 < e.cmd < 30                  # a la derecha -> ángulo sube (signo +1)
+    e.actualiza(0.3, False, 10, borde=0.55, vuelta=0.12)
     assert e.activo                                     # histéresis: sigue corrigiendo
-    e.actualiza(0.05, False, 75, borde=0.55, vuelta=0.12)
+    e.actualiza(0.05, False, 15, borde=0.55, vuelta=0.12)
     assert not e.activo
-    e.actualiza(1.0, True, 15, borde=0.55, vuelta=0.12)
-    assert e.cmd == 10                                  # respeta el límite mecánico
+    e.actualiza(1.0, True, 85, borde=0.55, vuelta=0.12)
+    assert e.cmd == 90 and e.en_limite()                # respeta el límite
 
 
 def test_persona_apunta_a_su_cara_o_a_la_cabeza():

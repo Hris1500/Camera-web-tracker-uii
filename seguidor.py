@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-Seguidor con cámara USB + YOLO26 + servos pan-tilt SG90 vía Arduino (servos/servos.ino).
+Seguidor con cámara USB + YOLO26 + pan-tilt: eje X con motor paso a paso 28BYJ-48 (ULN2003)
+y eje Y con servo SG90 (Arduino, firmware motores/motores.ino).
 
 - Modo libre: detecta y etiqueta objetos con un ID estable (YOLO26 + BoT-SORT); en personas, la cara.
 - Clic sobre un objeto: se fija y los demás desaparecen. Se guarda su "huella" para no confundirlo:
     * Personas: se sigue SOLO LA CARA. Huella facial SFace: otra cara nunca se acepta.
     * Objetos: huella visual MobileNetV3: otro objeto de la misma clase no se acepta.
   VitTrack lo sigue en cada cuadro; YuNet/YOLO corrigen la caja y lo recuperan si se pierde.
-- Los servos solo se mueven cuando el objetivo va a salir del encuadre y lo
-  devuelven al centro (histéresis --borde / --vuelta). Rango de los servos: calibrar.py.
+- Los motores solo giran cuando el objetivo va a salir del encuadre y lo devuelven al centro
+  (histéresis --borde / --vuelta). Sentido de giro, centro y límites: calibrar.py.
 
 Controles:
   Ratón encima  -> resalta el recuadro       Clic izq.     -> fija el objetivo
   Clic der. / r -> libera (modo libre)       i             -> filtro IR (solo personas + PIR)
-  c             -> centra los servos         q / ESC       -> salir
+  c             -> vuelve al centro          q / ESC       -> salir (vuelve al centro)
 """
 import argparse
 import math
@@ -118,9 +119,9 @@ def carga_yolo(nombre, openvino, imgsz):
 class Arduino:
     def __init__(self, port, baud=115200):
         self.ser = None
-        self.pir = True                     # sin Arduino el filtro IR no oculta nada
-        self.limites = (10, 170, 40, 140)   # se sustituyen por los del READY (calibrados en EEPROM)
-        self.hist = deque(maxlen=40)        # (t, pan, tilt) posiciones reales reportadas
+        self.pir = True                   # sin Arduino el filtro IR no oculta nada
+        self.limites = (-90, 90, -40, 40)  # grados respecto al centro; los reales llegan en el READY
+        self.hist = deque(maxlen=40)       # (t, pan, tilt) ángulos reales reportados
         self.error = None
         if serial is None:
             print("[AVISO] pyserial no instalado: modo simulación.")
@@ -141,7 +142,7 @@ class Arduino:
         if self.listo.wait(1.0):
             print(f"[OK] Arduino en {port}, límites pan {self.limites[:2]} tilt {self.limites[2:]}")
         else:
-            print(f"[AVISO] {port} no respondió READY: ¿cargaste servos/servos.ino?")
+            print(f"[AVISO] {port} no respondió como paso a paso: ¿cargaste motores/motores.ino?")
 
     def _lee(self):
         while True:
@@ -156,8 +157,8 @@ class Arduino:
                     self.hist.append((time.perf_counter(), int(p[1]) / 10, int(p[2]) / 10))
                 elif p[0] == "IR" and len(p) == 2:
                     self.pir = p[1] == "1"
-                elif p[0] == "READY" and len(p) == 5:
-                    self.limites = tuple(int(v) for v in p[1:])
+                elif p[0] == "READY" and len(p) == 6 and p[1] == "PASO":
+                    self.limites = tuple(int(v) for v in p[2:])
                     self.listo.set()
                 elif p[0] == "ERR":
                     self.error = ",".join(p)
@@ -165,13 +166,25 @@ class Arduino:
                 pass  # línea corrupta
 
     def posicion_en(self, t):
-        """Ángulo real de los servos en el instante t (cuando se capturó el cuadro)."""
+        """Ángulo real de los motores en el instante t (cuando se capturó el cuadro)."""
         pos = None
         for ti, pan, tilt in list(self.hist):
             if ti > t:
                 break
             pos = (pan, tilt)
         return pos or (self.hist[0][1:] if self.hist else None)
+
+    def al_centro(self, espera=8.0):
+        """Vuelve a (0, 0) y espera a llegar: el 0 es la posición al arrancar el Arduino, que se
+        reinicia al abrir el puerto, así que hay que dejar la cámara en el centro al salir."""
+        if not self.ser:
+            return
+        self.envia("C")
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < espera:
+            time.sleep(0.1)
+            if self.hist and abs(self.hist[-1][1]) < 0.5 and abs(self.hist[-1][2]) < 0.5:
+                return
 
     def envia(self, txt):
         if self.ser:
@@ -493,20 +506,23 @@ class Objetivo:
 
 # ---------------------- Control de un eje del pan-tilt ----------------------
 class Eje:
+    """Un eje paso a paso. Solo se mueve mientras el objetivo se esté saliendo (histéresis) y lo
+    lleva al centro de la imagen calculando el ángulo exacto donde está."""
+
     def __init__(self, lo, hi, fov, signo):
         self.lo, self.hi, self.signo = lo, hi, signo
         self.tan = math.tan(math.radians(fov / 2))
-        self.cmd = (lo + hi) / 2
+        self.cmd = 0.0
         self.activo = False
 
     def actualiza(self, e, saliendo, real, borde, vuelta):
-        """e: posición del objetivo en -1..1 desde el centro; real: ángulo del servo al capturar el cuadro."""
+        """e: posición del objetivo en -1..1 desde el centro; real: ángulo del motor al capturar el cuadro."""
         if saliendo or abs(e) > borde:
             self.activo = True
         elif abs(e) < vuelta:
             self.activo = False
         if self.activo:
-            # Ángulo absoluto donde está el objetivo: no acumula error aunque el servo vaya con retraso.
+            # Ángulo absoluto donde está el objetivo: no acumula error aunque el motor vaya con retraso.
             self.cmd = clamp(real + self.signo * math.degrees(math.atan(e * self.tan)), self.lo, self.hi)
 
     def en_limite(self):
@@ -543,8 +559,8 @@ def main():
     ap.add_argument("--h", type=int, default=480)
     ap.add_argument("--hfov", type=float, default=60.0, help="campo de visión horizontal de tu cámara (°)")
     ap.add_argument("--borde", type=float, default=0.55,
-                    help="0..1: los servos actúan cuando el objetivo pasa de esta distancia al centro")
-    ap.add_argument("--vuelta", type=float, default=0.12, help="0..1: dejan de actuar al volver a esta zona")
+                    help="0..1: los motores giran cuando el objetivo pasa de esta distancia al centro")
+    ap.add_argument("--vuelta", type=float, default=0.12, help="0..1: se paran al volver a esta zona")
     ap.add_argument("--inv-pan", action="store_true", help="invierte el sentido del PAN")
     ap.add_argument("--inv-tilt", action="store_true", help="invierte el sentido del TILT")
     ap.add_argument("--perdido-max", type=float, default=5.0, help="segundos sin verlo antes de liberar")
@@ -567,7 +583,7 @@ def main():
     W, H = args.w, args.h
     vfov = math.degrees(2 * math.atan(math.tan(math.radians(args.hfov / 2)) * H / W))
     pmin, pmax, tmin, tmax = ard.limites
-    eje_pan = Eje(pmin, pmax, args.hfov, 1 if args.inv_pan else -1)
+    eje_pan = Eje(pmin, pmax, args.hfov, -1 if args.inv_pan else 1)
     eje_tilt = Eje(tmin, tmax, vfov, -1 if args.inv_tilt else 1)
 
     cv2.namedWindow("Seguidor")
@@ -638,7 +654,7 @@ def main():
                 cambia_modo(1)
                 mira = fijo.suaviza_mira(box)
 
-                # ---- Servos: solo actúan si el objetivo se está saliendo ----
+                # ---- Motores: solo giran si el objetivo se está saliendo ----
                 ax1, ay1, ax2, ay2 = mira
                 ex = ((ax1 + ax2) / 2 - W / 2) / (W / 2)
                 ey = ((ay1 + ay2) / 2 - H / 2) / (H / 2)
@@ -649,7 +665,7 @@ def main():
                 eje_pan.actualiza(ex, sale_x, real[0], args.borde, args.vuelta)
                 eje_tilt.actualiza(ey, sale_y, real[1], args.borde, args.vuelta)
             else:
-                # Perdido: los servos se quedan apuntando a donde se le vio por última vez.
+                # Perdido: se queda apuntando a donde se le vio por última vez.
                 cambia_modo(2)
                 fijo.mira = None
                 if t_cap - fijo.t_visto > args.perdido_max:
@@ -658,7 +674,7 @@ def main():
         elif visibles and any(d["cls"] == PERSONA for d in visibles):
             asigna_caras(visibles, [(*caja(f), f[14]) for f in caras.detecta(frame)])
 
-        # ---- Enviar posición solo si cambió (y latido de 1 Hz para el watchdog) ----
+        # ---- Enviar ángulo solo si cambió (y latido de 1 Hz para el watchdog) ----
         pos = (round(eje_pan.cmd * 10), round(eje_tilt.cmd * 10))
         ahora = time.perf_counter()
         if pos != ult_envio or ahora - t_hb > 1.0:
@@ -690,19 +706,19 @@ def main():
 
         limites = [n for n, e in (("PAN", eje_pan), ("TILT", eje_tilt)) if e.en_limite()]
         if limites:
-            texto(frame, f"LIMITE {'/'.join(limites)}: el servo no puede girar mas",
+            texto(frame, f"LIMITE {'/'.join(limites)}: el motor no puede girar mas",
                   (10, H - 12), (0, 140, 255), 0.6, 2)
 
         cv2.drawMarker(frame, (W // 2, H // 2), (255, 255, 255), cv2.MARKER_CROSS, 20, 1)
         bx, by = int(W / 2 * (1 - args.borde)), int(H / 2 * (1 - args.borde))
-        cv2.rectangle(frame, (bx, by), (W - bx, H - by), (90, 90, 90), 1)  # dentro: servos quietos
+        cv2.rectangle(frame, (bx, by), (W - bx, H - by), (90, 90, 90), 1)  # dentro: motores parados
 
         dt = ahora - t_prev
         t_prev = ahora
         fps = 0.9 * fps + 0.1 / dt if dt > 0 else fps
         texto(frame, f"{MODOS[modo]} | FPS {fps:.1f} | IR {'ON' if filtro_ir else 'OFF'} "
-                     f"(PIR {int(ard.pir)}) | pan {pos[0] / 10:.1f} [{eje_pan.lo}-{eje_pan.hi}] "
-                     f"tilt {pos[1] / 10:.1f} [{eje_tilt.lo}-{eje_tilt.hi}]",
+                     f"(PIR {int(ard.pir)}) | pan {pos[0] / 10:+.1f} [{eje_pan.lo}..{eje_pan.hi}] "
+                     f"tilt {pos[1] / 10:+.1f} [{eje_tilt.lo}..{eje_tilt.hi}]",
               (10, 20), (255, 255, 255))
 
         cv2.imshow("Seguidor", frame)
@@ -715,10 +731,14 @@ def main():
         elif k == ord("i"):
             filtro_ir = not filtro_ir
         elif k == ord("c"):
-            eje_pan.cmd, eje_tilt.cmd = (eje_pan.lo + eje_pan.hi) / 2, (eje_tilt.lo + eje_tilt.hi) / 2
+            fijo = None
+            cambia_modo(0)
+            eje_pan.cmd = eje_tilt.cmd = 0.0
             ard.envia("C")
 
     ard.envia("M0")
+    print("[INFO] Volviendo al centro...")
+    ard.al_centro()
     cam.cierra()
     cv2.destroyAllWindows()
 
