@@ -1,0 +1,5 @@
+ultralytics>=8.4
+opencv-python>=5.1
+numpy
+pyserial>=3.5
+lap>=0.5.12
