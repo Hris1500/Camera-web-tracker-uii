@@ -23,3 +23,33 @@ def test_persona_apunta_a_su_cara_o_a_la_cabeza():
     sin_cara = dict(cls=PERSONA, box=(100, 100, 200, 400))
     x1, y1, x2, y2 = zona_mira(sin_cara)
     assert y1 == 100 and y2 < 200 and x1 > 100 and x2 < 200
+
+
+def test_una_cara_no_se_asigna_a_dos_personas_solapadas():
+    personas = [
+        dict(cls=PERSONA, box=(0, 0, 120, 240)),
+        dict(cls=PERSONA, box=(40, 0, 160, 240)),
+    ]
+    asigna_caras(personas, [(70, 20, 90, 45, 0.95)])
+    assert sum("cara" in p for p in personas) == 1
+
+
+class CarasSinDeteccion:
+    def detecta(self, frame, region=None):
+        return []
+
+    def huella(self, frame, fila):
+        return None
+
+
+def test_persona_sin_cara_conserva_seguimiento_del_cuerpo():
+    from seguidor import Objetivo
+
+    cuerpo = (100, 50, 200, 350)
+    objetivo = Objetivo(
+        None, CarasSinDeteccion(), None, None,
+        dict(cls=PERSONA, id=7, box=cuerpo), 0.0,
+    )
+    mira, cuerpo_real = objetivo._persona(None, cuerpo, 640, 480, None, 0.1)
+    assert cuerpo_real == cuerpo
+    assert mira == zona_mira(dict(cls=PERSONA, box=cuerpo))

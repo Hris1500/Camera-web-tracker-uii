@@ -5,7 +5,7 @@ y eje Y con servo SG90 (Arduino, firmware motores/motores.ino).
 
 - Modo libre: detecta y etiqueta objetos con un ID estable (YOLO26 + BoT-SORT); en personas, la cara.
 - Clic sobre un objeto: se fija y los demás desaparecen. Se guarda su "huella" para no confundirlo:
-    * Personas: se sigue SOLO LA CARA. Huella facial SFace: otra cara nunca se acepta.
+    * Personas: el cuerpo mantiene el seguimiento aunque la cara no se vea; SFace evita cambiar a otra cara.
     * Objetos: huella visual MobileNetV3: otro objeto de la misma clase no se acepta.
   VitTrack lo sigue en cada cuadro; YuNet/YOLO corrigen la caja y lo recuperan si se pierde.
 - Los motores solo giran cuando el objetivo va a salir del encuadre y lo devuelven al centro
@@ -201,7 +201,7 @@ class Camara:
         # Algunas webcams USB solo funcionan con MSMF y otras solo con DirectShow: se prueban ambos.
         apis = [cv2.CAP_MSMF, cv2.CAP_DSHOW] if sys.platform == "win32" else [cv2.CAP_ANY]
         self.cap = None
-        for i in ([idx] if idx is not None else [1, 0]):
+        for i in ([idx] if idx is not None else list(range(10))):
             for api in apis:
                 cap = cv2.VideoCapture(i, api)
                 cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
@@ -217,7 +217,7 @@ class Camara:
             if self.cap:
                 break
         if self.cap is None:
-            raise RuntimeError(f"No se pudo abrir la cámara {idx if idx is not None else '1 ni 0'}")
+            raise RuntimeError(f"No se pudo abrir la cámara {idx if idx is not None else 'ninguna en los índices 0-9'}")
         self.dato = None  # (frame, t_captura)
         self.run = True
         self.hilo = threading.Thread(target=self._loop, daemon=True)
@@ -317,14 +317,27 @@ class Apariencia:
 
 
 def asigna_caras(dets, caras):
-    """A cada persona le asigna la mejor cara (x1, y1, x2, y2, score) cuyo centro cae en su 60 % superior."""
-    for d in dets:
+    """Asigna caras a personas sin reutilizar una misma cara en varias cajas."""
+    parejas = []
+    for i, d in enumerate(dets):
+        d.pop("cara", None)
         if d["cls"] != PERSONA:
             continue
         alta = parte_alta(d["box"])
-        dentro_ = [c for c in caras if dentro(centro(c), alta)]
-        if dentro_:
-            d["cara"] = tuple(map(int, max(dentro_, key=lambda c: c[4])[:4]))
+        cx, cy = centro(alta)
+        escala = max(1, alta[3] - alta[1])
+        for j, cara in enumerate(caras):
+            if dentro(centro(cara), alta):
+                distancia = math.dist(centro(cara), (cx, cy)) / escala
+                parejas.append((float(cara[4]) - 0.05 * distancia, i, j))
+
+    personas_usadas, caras_usadas = set(), set()
+    for _, i, j in sorted(parejas, reverse=True):
+        if i in personas_usadas or j in caras_usadas:
+            continue
+        dets[i]["cara"] = tuple(map(int, caras[j][:4]))
+        personas_usadas.add(i)
+        caras_usadas.add(j)
 
 
 def zona_mira(d):
@@ -356,7 +369,7 @@ class Objetivo:
     VIT_OK = 0.3           # puntuación mínima de VitTrack para fiarse
     VIT_SEGURO = 0.55      # con esta puntuación VitTrack se confirma a sí mismo
     SIN_CONFIRMAR = 1.5    # s que VitTrack puede ir solo, con puntuación dudosa
-    YOLO_CADA = 3          # cada cuántos cuadros YOLO corrige un objeto
+    YOLO_CADA = 3          # YOLO corrige el cuerpo de la persona/objeto cada 3 cuadros
     SIM_CARA = 0.40        # coseno SFace para aceptar una cara como la suya (umbral del modelo: 0,363)
     SIM_CARA_OTRA = 0.25   # por debajo, seguro que es otra persona
     SIM_OBJ = 0.75         # coseno MobileNet para recuperar el objeto
@@ -369,7 +382,8 @@ class Objetivo:
         self.es_persona = d["cls"] == PERSONA
         self.galeria = []  # huellas del objetivo (varias poses/ángulos)
         box = d["box"]
-        if self.es_persona:  # se sigue solo la cara
+        self.cuerpo = tuple(box) if self.es_persona else None
+        if self.es_persona:
             filas = caras.detecta(frame, parte_alta(box))
             if filas:
                 fila = max(filas, key=lambda f: f[14])
@@ -385,7 +399,7 @@ class Objetivo:
         self.n = 0
         self.mira = None
         self.sim = None
-        self._ancla(frame, box)
+        self._ancla(frame, self.cuerpo if self.es_persona else box)
 
     def _aprende(self, h):
         if h is None or (self.galeria and self.parecido(h) > 0.92):
@@ -404,8 +418,7 @@ class Objetivo:
             self.vit.init(frame, (box[0], box[1], box[2] - box[0], box[3] - box[1]))
 
     def necesita_yolo(self):
-        if self.es_persona:
-            return False  # personas: todo se hace con las caras
+        # VitTrack da continuidad entre cuadros; YOLO recupera/corrige el cuerpo periódicamente.
         return self.perdido or self.vit is None or self.n % self.YOLO_CADA == 0
 
     def actualiza(self, frame, t, dets):
@@ -423,12 +436,13 @@ class Objetivo:
                 vbox = (r[0], r[1], r[0] + r[2], r[1] + r[3])
 
         if self.es_persona:
-            nuevo, vbox = self._cara(frame, vbox, W, H)
+            nuevo, vbox = self._persona(frame, vbox, W, H, dets, t)
         else:
             nuevo, vbox = self._objeto(frame, vbox, dets)
 
         if nuevo is not None:
-            self._ancla(frame, nuevo)  # plantilla fresca y caja corregida: 0,7 ms
+            ancla = self.cuerpo if self.es_persona else nuevo
+            self._ancla(frame, ancla)  # plantilla fresca y caja corregida: 0,7 ms
             self.box, self.t_conf = nuevo, t
         elif vbox is not None:
             self.box = vbox
@@ -439,31 +453,71 @@ class Objetivo:
         self.t_visto = t
         return self.box
 
-    def _cara(self, frame, vbox, W, H):
-        ref = vbox or (None if self.perdido else self.box)
-        region = amplia(ref, 3.0, W, H) if ref else None  # perdido: busca en todo el cuadro
+    def _persona(self, frame, vbox, W, H, dets, t):
+        """Sigue primero el cuerpo; usa la cara para identificar y apuntar cuando es visible."""
+        personas = [d for d in (dets or []) if d["cls"] == PERSONA]
+        ref = vbox or (None if self.perdido else self.cuerpo)
+        cuerpo = vbox
+
+        # Prioriza el ID de BoT-SORT capturado al hacer clic; usa solapamiento como corrección local.
+        mismo_id = [d for d in personas if d["id"] == self.id]
+        if mismo_id:
+            elegido = max(mismo_id, key=lambda d: iou(d["box"], ref) if ref else d["conf"])
+            cuerpo = elegido["box"]
+        elif ref and personas:
+            elegido = max(personas, key=lambda d: iou(d["box"], ref))
+            if iou(elegido["box"], ref) >= 0.45:
+                cuerpo = elegido["box"]
+
+        # Tolera un bajón breve de VitTrack entre dos correcciones de YOLO.
+        if cuerpo is None and not self.perdido and t - self.t_conf < 0.25:
+            cuerpo = self.cuerpo
+
+        # Si se perdió el cuerpo, recupera por huella facial y vuelve a asociar con una persona.
+        if cuerpo is None and self.perdido and self.galeria and dets is not None:
+            mejor = None
+            for fila in self.caras.detecta(frame):
+                h = self.caras.huella(frame, fila)
+                sim = self.parecido(h)
+                if sim is not None and sim >= self.SIM_CARA + 0.05:
+                    cajas = [d for d in personas if dentro(centro(caja(fila)), parte_alta(d["box"]))]
+                    if cajas and (mejor is None or sim > mejor[0]):
+                        mejor = (sim, fila, h, max(cajas, key=lambda d: d["conf"])["box"])
+            if mejor is not None:
+                self.sim, fila, h, cuerpo = mejor
+                self._aprende(h)
+                cuerpo = tuple(cuerpo)
+                self.cuerpo = cuerpo
+                return caja(fila), cuerpo
+
+        if cuerpo is None:
+            return None, None
+
+        cuerpo = tuple(map(int, cuerpo))
+        self.cuerpo = cuerpo
+        region = parte_alta(cuerpo)
         mejor = h_mejor = sim_mejor = None
-        s_mejor = -1e9
+        score_mejor = -1e9
         for fila in self.caras.detecta(frame, region):
-            b = caja(fila)
             h = self.caras.huella(frame, fila)
             sim = self.parecido(h)
-            if sim is None:  # aún sin huella: la cara más cercana a donde se le sigue
-                if not ref or math.dist(centro(b), centro(ref)) > 1.5 * (ref[2] - ref[0]):
+            if self.galeria:
+                if sim is None or sim < self.SIM_CARA:
                     continue
-                s = -math.dist(centro(b), centro(ref))
+                score = sim
             else:
-                if vbox and sim < self.SIM_CARA_OTRA and dentro(centro(vbox), b):
-                    vbox = None  # VitTrack se ha pasado a la cara de otra persona
-                if sim < (self.SIM_CARA if ref else self.SIM_CARA + 0.05):  # recuperar exige más
-                    continue
-                s = sim
-            if s > s_mejor:
-                mejor, h_mejor, s_mejor, sim_mejor = b, h, s, sim
+                score = float(fila[14])
+            if score > score_mejor:
+                mejor, h_mejor, sim_mejor, score_mejor = caja(fila), h, sim, score
+
         if mejor is not None:
             self._aprende(h_mejor)
             self.sim = sim_mejor
-        return mejor, vbox
+            return mejor, cuerpo
+
+        # La persona puede darse la vuelta o quedar con la cara tapada: apunta a su cabeza estimada.
+        self.sim = None
+        return zona_mira({"cls": PERSONA, "box": cuerpo}), cuerpo
 
     def _objeto(self, frame, vbox, dets):
         if dets is None:
@@ -548,13 +602,15 @@ def texto(img, t, org, col, esc=0.5, grosor=1):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--cam", type=int, default=None, help="índice de cámara (por defecto: la USB externa, si no la 0)")
+    ap.add_argument("--cam", type=int, default=None, help="índice de cámara (por defecto: busca índices 0-9 automáticamente)")
     ap.add_argument("--port", default=None, help="COM3 o /dev/ttyACM0 (por defecto: autodetecta)")
     ap.add_argument("--model", default="yolo26n.pt",
                     help="yolo26n.pt (rápido) o yolo26s.pt (más preciso, más lento); se descarga solo")
     ap.add_argument("--openvino", action="store_true", help="acelera YOLO en CPU con OpenVINO")
-    ap.add_argument("--imgsz", type=int, default=480)
-    ap.add_argument("--conf", type=float, default=0.35, help="confianza mínima para mostrar en modo libre")
+    ap.add_argument("--imgsz", type=int, default=640,
+                    help="tamaño de inferencia YOLO; 640 mejora personas pequeñas/lejos (más lento que 480)")
+    ap.add_argument("--conf", type=float, default=0.25,
+                    help="confianza mínima para mostrar detecciones (bájala si omite personas)")
     ap.add_argument("--w", type=int, default=640)
     ap.add_argument("--h", type=int, default=480)
     ap.add_argument("--hfov", type=float, default=60.0, help="campo de visión horizontal de tu cámara (°)")
@@ -627,7 +683,8 @@ def main():
                                       r.boxes.cls.int().tolist(), r.boxes.conf.tolist()):
                     dets.append(dict(id=i, cls=c, conf=p, box=tuple(b),
                                      area=(b[2] - b[0]) * (b[3] - b[1])))
-        visibles = [d for d in dets if d["conf"] >= args.conf] if fijo is None else []
+        visibles = ([d for d in dets if d["conf"] >= args.conf]
+                    if fijo is None and (not filtro_ir or ard.pir) else [])
 
         # ---- Hover: el recuadro más pequeño bajo el cursor ----
         mx, my = mouse["x"], mouse["y"]
